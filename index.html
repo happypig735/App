@@ -1,1 +1,189 @@
-185.173.205.3
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Story Maker">
+<title>Story Maker</title>
+<style>
+  :root { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #111; color: #eee; font-family: -apple-system, Helvetica, Arial, sans-serif; }
+  h1 { font-size: 22px; margin: 0 0 12px; }
+  label { display: block; margin: 12px 0 4px; font-size: 14px; color: #aaa; }
+  input, select, textarea, button { width: 100%; padding: 12px; font-size: 16px; border-radius: 10px; border: 1px solid #333; background: #1c1c1e; color: #eee; }
+  textarea { height: 180px; }
+  button { background: #ff4500; border: 0; font-weight: 700; margin-top: 14px; }
+  button:disabled { opacity: .5; }
+  #st { margin: 10px 0; font-size: 14px; color: #ccc; }
+  canvas, video#out { display: block; width: 100%; max-width: 340px; margin: 10px auto; border-radius: 12px; background: #000; }
+  a { color: #ff8a5c; }
+</style>
+</head>
+<body>
+<h1>Story Maker</h1>
+
+<label>ElevenLabs API key (<a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">get one free</a>)</label>
+<input id="key" type="password" placeholder="Paste key, saved on this device">
+
+<label>Voice</label>
+<select id="voice">
+  <option value="pNInz6obpgDQGcFmaJgB">Adam (deep male)</option>
+  <option value="TxGEqnHWrfWFTfGW9XjX">Josh (male, young)</option>
+  <option value="ErXwobaYiN019PkySvjV">Antoni (male, smooth)</option>
+  <option value="21m00Tcm4TlvDq8ikWAM">Rachel (female)</option>
+  <option value="EXAVITQu4vr4xnSSpvZV">Bella (female)</option>
+</select>
+
+<label>Title</label>
+<input id="title" placeholder="Am I the jerk for...">
+
+<label>Story</label>
+<textarea id="story" placeholder="Paste the story here"></textarea>
+
+<label>Background video (from Photos)</label>
+<input id="bg" type="file" accept="video/*">
+
+<button id="go">Generate video</button>
+<div id="st">Ready</div>
+<canvas id="cv"></canvas>
+<video id="out" controls playsinline hidden></video>
+<button id="save" hidden>Save / Share video</button>
+
+<script>
+const $ = id => document.getElementById(id);
+const W = 720, H = 1280, cv = $('cv'), c = cv.getContext('2d');
+cv.width = W; cv.height = H;
+const say = t => $('st').textContent = t;
+try { $('key').value = localStorage.getItem('xikey') || ''; } catch (e) {}
+
+const vid = document.createElement('video');
+vid.muted = true; vid.loop = true; vid.playsInline = true;
+let hasBg = false;
+$('bg').onchange = e => {
+  const f = e.target.files[0];
+  if (f) { vid.src = URL.createObjectURL(f); vid.load(); hasBg = true; say('Video loaded'); }
+};
+
+function wrap(text, font, max) {
+  c.font = font;
+  const out = []; let l = '';
+  for (const w of text.split(/\s+/)) {
+    const t = l ? l + ' ' + w : w;
+    if (c.measureText(t).width <= max) l = t; else { out.push(l); l = w; }
+  }
+  out.push(l); return out;
+}
+function rr(x, y, w, h, r) {
+  c.beginPath(); c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+
+function draw(t, lines, words, titleEnd) {
+  c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
+  if (vid.videoWidth) {
+    const s = Math.max(W / vid.videoWidth, H / vid.videoHeight);
+    const w = vid.videoWidth * s, h = vid.videoHeight * s;
+    c.drawImage(vid, (W - w) / 2, (H - h) / 2, w, h);
+  }
+  c.textAlign = 'left';
+  if (t < titleEnd) {
+    const cw = W * 0.9, x = (W - cw) / 2, pad = 30, lh = 54;
+    const ch = pad * 2 + 85 + lines.length * lh + 40, y = (H - ch) / 2 - 60;
+    c.fillStyle = '#fff'; rr(x, y, cw, ch, 28); c.fill();
+    c.fillStyle = '#FF4500'; c.beginPath(); c.arc(x + pad + 22, y + pad + 22, 22, 0, 7); c.fill();
+    c.fillStyle = '#000'; c.font = 'bold 30px Arial'; c.fillText('Reddit User', x + pad + 58, y + pad + 32);
+    c.font = 'bold 43px Arial';
+    lines.forEach((l, i) => c.fillText(l, x + pad, y + pad + 85 + i * lh));
+    const by = y + pad + 85 + lines.length * lh + 25;
+    c.fillStyle = '#FF4500'; c.beginPath();
+    c.moveTo(x + pad + 14, by - 14); c.lineTo(x + pad, by + 8); c.lineTo(x + pad + 28, by + 8); c.fill();
+    c.fillStyle = '#666'; c.font = '28px Arial';
+    c.fillText('1.4k', x + pad + 40, by + 8); c.fillText('144 comments', x + pad + 150, by + 8);
+  } else {
+    const cur = words.find((x, i) => t >= x.s && (i + 1 >= words.length || t < words[i + 1].s));
+    if (cur) {
+      c.textAlign = 'center'; c.font = 'bold 80px Arial';
+      c.lineWidth = 12; c.lineJoin = 'round'; c.strokeStyle = '#000'; c.fillStyle = '#fff';
+      c.strokeText(cur.w, W / 2, H / 2 + 28); c.fillText(cur.w, W / 2, H / 2 + 28);
+    }
+  }
+}
+
+$('go').onclick = async () => {
+  const key = $('key').value.trim(), title = $('title').value.trim(), story = $('story').value.trim();
+  if (!key || !title || !story || !hasBg) return say('Need key, title, story and a background video');
+  try { localStorage.setItem('xikey', key); } catch (e) {}
+  const ac = new (window.AudioContext || window.webkitAudioContext)(); ac.resume();
+  $('go').disabled = true; $('out').hidden = true; $('save').hidden = true;
+  try {
+    say('Getting voice...');
+    const text = title + '\n\n' + story;
+    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${$('voice').value}/with-timestamps`, {
+      method: 'POST',
+      headers: { 'xi-api-key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, model_id: 'eleven_turbo_v2_5' })
+    });
+    if (!r.ok) throw new Error('ElevenLabs ' + r.status + ': ' + (await r.text()).slice(0, 150));
+    const j = await r.json();
+    const bin = atob(j.audio_base64), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const buf = await ac.decodeAudioData(u8.buffer);
+    const st = j.alignment.character_start_times_seconds, en = j.alignment.character_end_times_seconds;
+    const titleEnd = en[Math.min(title.length, en.length) - 1] + 0.3;
+    const words = []; const re = /\S+/g; let m;
+    while ((m = re.exec(text))) {
+      const a = m.index, b = a + m[0].length - 1;
+      if (a >= title.length) words.push({ w: m[0], s: st[a], e: en[Math.min(b, en.length - 1)] });
+    }
+
+    const dest = ac.createMediaStreamDestination(), src = ac.createBufferSource();
+    src.buffer = buf; src.connect(dest);
+    const stream = cv.captureStream(30);
+    dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+    const mime = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
+      .find(t => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4e6 } : {});
+    const chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    const done = new Promise(res => rec.onstop = res);
+
+    const lines = wrap(title, 'bold 43px Arial', W * 0.9 - 60);
+    const room = (isFinite(vid.duration) ? vid.duration : 0) - buf.duration - 1;
+    vid.currentTime = Math.random() * Math.max(0, room);
+    await vid.play();
+
+    const total = buf.duration + 0.6;
+    rec.start(); src.start();
+    const t0 = ac.currentTime;
+    say('Rendering... keep the screen on');
+    await new Promise(res => (function loop() {
+      const t = ac.currentTime - t0;
+      if (t >= total) return res();
+      draw(t, lines, words, titleEnd);
+      say('Rendering ' + Math.round(t / total * 100) + '% (keep screen on)');
+      requestAnimationFrame(loop);
+    })());
+    rec.stop(); await done; vid.pause(); ac.close();
+
+    const type = rec.mimeType || mime || 'video/mp4';
+    const blob = new Blob(chunks, { type });
+    const file = new File([blob], 'story.' + (type.includes('mp4') ? 'mp4' : 'webm'), { type });
+    $('out').src = URL.createObjectURL(blob); $('out').hidden = false; $('save').hidden = false;
+    $('save').onclick = async () => {
+      try {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+        else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); }
+      } catch (e) {}
+    };
+    say('Done! Tap Save / Share, then Save Video.');
+  } catch (e) {
+    say('Error: ' + e.message);
+  }
+  $('go').disabled = false;
+};
+</script>
+</body>
+</html>
+
